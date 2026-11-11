@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "name": "Type check on save",
+  "description": "When a source file of the editor changes, run the type check and report new errors.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": ["apps/editor/src/**/*.ts", "apps/editor/src/**/*.tsx"]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A source file in apps/editor/src changed. Run `bun run typecheck` from the repository root. Report each new type error with its file and line. If there is none, say so in one line."
+  }
+}
