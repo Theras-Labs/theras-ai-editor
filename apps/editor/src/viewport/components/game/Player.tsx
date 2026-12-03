@@ -9,12 +9,16 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useRapier } from "@react-three/rapier";
 import { Ecctrl, type EcctrlHandle } from "ecctrl";
-import { useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
 import { useSnapshot } from "valtio";
 import * as THREE from "three";
 import { gameInput, installGameKeys } from "@/lib/game/game-input";
 import { gameControlsActive, gameStore, playerPose } from "@/lib/game/game-store";
+import { vrFireRay, vrInput, vrStore } from "@/lib/game/xr";
 import { PlayerCharacter, preloadPerson } from "./PlayerCharacter";
+
+// Loaded only on a VR browser (it needs the XR root).
+const VrRig = lazy(() => import("./VrRig"));
 
 /** Player body: 1.6 m capsule floating 0.15 m above the ground (about 1.75 m tall in all). */
 const CAPSULE_HALF = 0.5;
@@ -50,8 +54,9 @@ export function pushImpulse(mass: number) {
   return (mass * PUSH_SPEED) / (1 + mass / PUSH_HEAVY);
 }
 
-const NO_MOVE = { forward: false, backward: false, leftward: false, rightward: false, run: false, jump: false };
-const move = { ...NO_MOVE };
+// The joystick is always given (0 = none): Ecctrl keeps the last joystick value otherwise.
+const NO_MOVE = { forward: false, backward: false, leftward: false, rightward: false, run: false, jump: false, joystick: { x: 0, y: 0 } };
+const move = { ...NO_MOVE, joystick: { x: 0, y: 0 } };
 
 const tmpHead = new THREE.Vector3();
 const tmpDir = new THREE.Vector3();
@@ -70,6 +75,9 @@ const firePoint = { x: 0, y: 0, z: 0 };
  */
 export function Player({ spawn, spawnYaw, groundY }: { spawn: [number, number, number]; spawnYaw?: number; groundY: number }) {
   const game = useSnapshot(gameStore);
+  const vr = useSnapshot(vrStore);
+  // In VR the headset owns the camera: the player never moves it, and the view is first person.
+  const inVr = vr.presenting;
   const ecctrl = useRef<EcctrlHandle>(null);
   const anchor = useRef<THREE.Object3D>(null);
   const { world, rapier } = useRapier();
@@ -103,8 +111,10 @@ export function Player({ spawn, spawnYaw, groundY }: { spawn: [number, number, n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera]);
 
-  // The game lens while the player has the camera; the editor's lens in the tools view.
+  // The game lens while the player has the camera; the editor's lens in the tools view. In VR
+  // the headset sets the lens.
   useEffect(() => {
+    if (inVr) return;
     if (controls) {
       if (!editorLens.current) editorLens.current = { near: camera.near, fov: camera.fov };
       camera.near = GAME_NEAR;
@@ -116,7 +126,7 @@ export function Player({ spawn, spawnYaw, groundY }: { spawn: [number, number, n
       editorLens.current = null;
       camera.updateProjectionMatrix();
     }
-  }, [camera, controls, firstPerson]);
+  }, [camera, controls, firstPerson, inVr]);
   useEffect(
     () => () => {
       if (!editorLens.current) return;
@@ -197,10 +207,18 @@ export function Player({ spawn, spawnYaw, groundY }: { spawn: [number, number, n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game.respawnTick]);
 
-  /** Push: a ray from the camera through the screen center; a dynamic body gets an impulse. */
-  const fire = (handle: EcctrlHandle) => {
-    camera.getWorldPosition(fireOrigin);
-    camera.getWorldDirection(fireDir);
+  /**
+   * Push: a ray from the camera through the screen center (in VR: from the right controller);
+   * a dynamic body gets an impulse.
+   */
+  const fire = (handle: EcctrlHandle, ray?: { origin: THREE.Vector3; direction: THREE.Vector3 }) => {
+    if (ray) {
+      fireOrigin.copy(ray.origin);
+      fireDir.copy(ray.direction).normalize();
+    } else {
+      camera.getWorldPosition(fireOrigin);
+      camera.getWorldDirection(fireDir);
+    }
     let hit = false;
     const result = world.castRay(rays.fire, PUSH_RANGE, true, rapier.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, handle.body);
     const body = result?.collider.parent();
@@ -236,17 +254,32 @@ export function Player({ spawn, spawnYaw, groundY }: { spawn: [number, number, n
       move.rightward = gameInput.rightward;
       move.run = gameInput.run;
       move.jump = gameInput.jump;
+      // VR: the left stick walks relative to where the head looks (Ecctrl reads the camera).
+      move.joystick.x = inVr ? vrInput.moveX : 0;
+      move.joystick.y = inVr ? vrInput.moveY : 0;
+      if (inVr) {
+        move.run = move.run || vrInput.run;
+        move.jump = move.jump || vrInput.jump;
+      }
     }
     gameInput.lookX = gameInput.lookY = gameInput.zoom = 0;
     handle.setMovement(active ? move : NO_MOVE);
     // In first person the body turns with the view; otherwise it keeps its facing (in the tools
     // view the editor camera must not turn it).
-    handle.setLockForward(active && firstPerson);
+    handle.setLockForward(active && (firstPerson || inVr));
 
-    // Direction the player looks (from yaw and pitch).
-    tmpDir.set(-Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), -Math.cos(l.yaw) * Math.cos(l.pitch));
+    // Direction the player looks (from yaw and pitch; in VR from the headset).
+    if (inVr) camera.getWorldDirection(tmpDir);
+    else tmpDir.set(-Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), -Math.cos(l.yaw) * Math.cos(l.pitch));
 
-    if (active) {
+    if (active && inVr) {
+      hadCamera.current = false;
+      firePending.current = false;
+      if (vrInput.fire) {
+        vrInput.fire = false;
+        fire(handle, vrFireRay);
+      }
+    } else if (active) {
       anchor.current.getWorldPosition(tmpHead);
       const snap = !hadCamera.current;
       if (firstPerson) {
@@ -300,7 +333,16 @@ export function Player({ spawn, spawnYaw, groundY }: { spawn: [number, number, n
 
   useEffect(() => () => void (playerPose.valid = false), []);
 
+  /** The feet of the player now (world), for the VR origin. */
+  const feetOf = (target: THREE.Vector3) => {
+    if (!anchor.current) return null;
+    anchor.current.getWorldPosition(target);
+    target.y -= EYE_OFFSET + FOOT_OFFSET;
+    return target;
+  };
+
   return (
+    <>
     <Ecctrl
       ref={ecctrl}
       position={spawn}
@@ -317,7 +359,13 @@ export function Player({ spawn, spawnYaw, groundY }: { spawn: [number, number, n
     >
       <object3D position={[0, EYE_OFFSET, 0]} ref={anchor} />
       {/* In first person the figure is not drawn for the player camera (no clipping into the head). */}
-      <PlayerCharacter ecctrl={ecctrl} footOffset={FOOT_OFFSET} visible={!firstPerson || !controls} />
+      <PlayerCharacter ecctrl={ecctrl} footOffset={FOOT_OFFSET} visible={(!firstPerson || !controls) && !inVr} />
     </Ecctrl>
+    {vr.supported ? (
+      <Suspense fallback={null}>
+        <VrRig feet={feetOf} input={controls} startYaw={look.current.yaw} />
+      </Suspense>
+    ) : null}
+    </>
   );
 }

@@ -30,6 +30,8 @@ import { PostFxPanel } from "@/components/editor-shell/PostFxPanel";
 import { Toaster } from "sonner";
 import { animationStore } from "@/lib/animation-clock";
 import { gameHidesEditor, gameStore, toggleGameMode } from "@/lib/game/game-store";
+import { enterVr, vrStore } from "@/lib/game/xr";
+import { VrVoiceBridge } from "@/components/editor-shell/VrVoiceBridge";
 import { GameHud } from "@/components/editor-shell/GameHud";
 import { rescanSavedProjects } from "@/lib/projects/projects";
 import { ChevronDown } from "lucide-react";
@@ -181,6 +183,7 @@ export function EditorShell({
   } = selectionActions;
   const ui = useSnapshot(uiStore);
   const game = useSnapshot(gameStore);
+  const vr = useSnapshot(vrStore);
   // Game mode hides the editor only while the user plays; the wrap phase and the tools view show it.
   const hideEditor = gameHidesEditor(game);
   const toolSession = useSnapshot(toolSessionStore);
@@ -442,6 +445,11 @@ export function EditorShell({
   };
   // Every titled button can be dragged into the Ask Theras prompt as context.
   useEffect(() => installUiDragContext(), []);
+  // The wrist light in VR shows when Ask Theras works.
+  const aiBusy = copilot.session.status === "thinking" || copilot.session.status === "executing";
+  useEffect(() => {
+    vrStore.aiBusy = aiBusy;
+  }, [aiBusy]);
 
   // Keyboard shortcuts (the list and its keys are in lib/shortcuts.ts and the Shortcuts dialog).
   const shortcutHandlers = useRef<Record<string, () => void>>({});
@@ -519,6 +527,7 @@ export function EditorShell({
             }
           }}
           onPlay={() => toggleGameMode([...editor.selection.ids])}
+          onEnterVr={() => void enterVr([...editor.selection.ids])}
           viewportQuality={viewportQuality}
         />
       </header>
@@ -690,6 +699,7 @@ export function EditorShell({
         {ui.copilotPanelOpen && copilotLayout === "bar" && <PromptBar {...askTherasProps} />}
         {ui.copilotPanelOpen && copilotLayout === "bubble" && <PromptBubble {...askTherasProps} />}
         <ShortcutsDialog />
+        {vr.presenting ? <VrVoiceBridge onText={(text) => void copilot.sendMessage(text)} /> : null}
         <TemplateGallery
           editor={editor}
           onAsk={(prompt, attachments) => {

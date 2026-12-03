@@ -1,6 +1,6 @@
 // Top bar: brand and menus on the left, the Ask Theras pill in the center, and compact
 // segmented controls on the right. Every control has a tooltip with its shortcut.
-import { Gamepad2, LayoutTemplate, ListTree, Lock, LockOpen, PanelBottom, PanelTop, Pause, Play, Redo2, RotateCcw, Sparkles, Undo2 } from "lucide-react";
+import { Gamepad2, Glasses, LayoutTemplate, ListTree, Lock, LockOpen, PanelBottom, PanelTop, Pause, Play, Redo2, RotateCcw, Sparkles, Undo2 } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { ThinkingOrb } from "thinking-orbs";
 import { useSnapshot } from "valtio";
@@ -25,6 +25,7 @@ import { TherasIcon } from "@/components/editor-shell/icons";
 import type { CopilotSessionStatus } from "@/lib/copilot/types";
 import { displayKeys, keysFor, shortcutStore } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { vrStore } from "@/lib/game/xr";
 import { animationStore } from "@/lib/animation-clock";
 import { resetPanelLayout, uiLayoutStore } from "@/state/ui-layout-store";
 import { savedScenesStore } from "@/lib/saved-scenes";
@@ -41,6 +42,8 @@ type EditorMenuBarProps = {
   onAsk?: () => void;
   /** Starts game mode (walk the scene with physics). */
   onPlay?: () => void;
+  /** Starts game mode in a VR headset. Shown only when this browser can show VR. */
+  onEnterVr?: () => void;
   onClearSelection: () => void;
   onCreateBrush: () => void;
   onDeleteSelection: () => void;
@@ -75,6 +78,7 @@ const trigger = "h-7 rounded-md px-2 text-[12px] font-normal text-foreground/60 
 export function EditorMenuBar(props: EditorMenuBarProps) {
   const layout = useSnapshot(uiLayoutStore);
   const anim = useSnapshot(animationStore);
+  const vr = useSnapshot(vrStore);
   const fx = useSnapshot(postFxStore);
   const busy = props.aiStatus === "thinking" || props.aiStatus === "executing";
 
@@ -207,6 +211,11 @@ export function EditorMenuBar(props: EditorMenuBarProps) {
                 Play (game mode)
                 <MenubarShortcut>{keys("toggle-game")}</MenubarShortcut>
               </MenubarItem>
+              {vr.supported ? (
+                <MenubarItem className={item} onClick={props.onEnterVr}>
+                  Play in VR headset
+                </MenubarItem>
+              ) : null}
               <MenubarCheckboxItem checked={anim.playing} className={item} onCheckedChange={(v) => (animationStore.playing = v)}>
                 Animate scene
                 <MenubarShortcut>{keys("toggle-animate")}</MenubarShortcut>
@@ -357,6 +366,20 @@ export function EditorMenuBar(props: EditorMenuBarProps) {
             <span className="max-md:hidden">Play</span>
           </button>
         </Tip>
+
+        {vr.supported && !vr.presenting ? (
+          <Tip detail="Walk the scene in your VR headset, with physics. Hold B to ask Theras by voice." label="Play in VR">
+            <button
+              aria-label="Play in VR"
+              className="flex h-7 items-center gap-1.5 rounded-md border border-emerald-400/30 bg-emerald-400/10 px-2.5 text-[12px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/18 [&_svg]:size-3.5"
+              onClick={props.onEnterVr}
+              type="button"
+            >
+              <Glasses />
+              <span className="max-md:hidden">VR</span>
+            </button>
+          </Tip>
+        ) : null}
 
         <Segment>
           <SegButton active={layout.treeOpen} label="Scene tree" keys={keys("toggle-tree")} onClick={() => (uiLayoutStore.treeOpen = !uiLayoutStore.treeOpen)}>

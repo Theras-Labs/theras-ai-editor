@@ -15,6 +15,7 @@ import {
   Eye,
   Footprints,
   Gamepad2,
+  Glasses,
   LocateFixed,
   LogOut,
   MapPin,
@@ -44,6 +45,7 @@ import {
   type GamePhase
 } from "@/lib/game/game-store";
 import { findPlayerStart, setPlayerStart } from "@/lib/game/player-start";
+import { enterVr, exitVr, vrStore } from "@/lib/game/xr";
 import { cn } from "@/lib/utils";
 import { askTherasStore } from "@/state/ask-theras";
 import { uiStore } from "@/state/ui-store";
@@ -255,6 +257,7 @@ function Badge({ view }: { view: "first" | "third" }) {
       <Gamepad2 className="size-4 shrink-0 text-emerald-300" />
       <span className="truncate text-[12px] font-semibold text-white/90 @max-md:hidden">Game mode</span>
       <span className="truncate text-[11px] text-white/45 @max-lg:hidden">{view === "first" ? "First person" : "Third person"}</span>
+      <VrButton />
       <button
         className="ml-1 flex shrink-0 items-center gap-1.5 rounded-xl bg-white/8 px-2.5 py-1 text-[11px] font-medium text-white/80 hover:bg-white/14 hover:text-white @max-md:ml-0"
         onClick={() => exitGameMode()}
@@ -264,6 +267,34 @@ function Badge({ view }: { view: "first" | "third" }) {
         <LogOut className="size-3.5" /> Exit <Kbd className={cn(KBD, "@max-md:hidden")}>Esc</Kbd>
       </button>
     </div>
+  );
+}
+
+/** Enter VR (a browser that can show VR only), or the VR state and Exit VR while in the headset. */
+function VrButton() {
+  const vr = useSnapshot(vrStore);
+  if (!vr.supported) return null;
+  if (vr.presenting) {
+    return (
+      <button
+        className="ml-1 flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.25)] hover:bg-emerald-500/28"
+        onClick={() => exitVr()}
+        title="In the headset now. Click to end VR and play on the screen."
+        type="button"
+      >
+        <Glasses className="size-3.5" /> Exit VR
+      </button>
+    );
+  }
+  return (
+    <button
+      className="ml-1 flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/14 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/24"
+      onClick={() => void enterVr()}
+      title={vr.error ? `Could not start VR: ${vr.error}` : "Play in your VR headset. Left stick walks, right stick turns, A jumps, hold B to ask Theras."}
+      type="button"
+    >
+      <Glasses className="size-3.5" /> VR
+    </button>
   );
 }
 

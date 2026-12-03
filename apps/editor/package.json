@@ -19,6 +19,7 @@
     "@react-three/drei": "^10.7.6",
     "@react-three/fiber": "^9.4.0",
     "@react-three/rapier": "^2.2.0",
+    "@react-three/xr": "6.6.32",
     "@shadcn/react": "^0.3.1",
     "@tailwindcss/vite": "^4.2.2",
     "@theras/dev-sync": "workspace:*",

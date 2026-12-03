@@ -64,6 +64,40 @@ Keys go to the game only while no text field has focus. Cmd or Ctrl combinations
 the editor (Ask bar, new chat, game mode toggle). The movement input is cleared when the
 controls stop (tools view, exit, chat focus, window blur).
 
+## VR (WebXR)
+
+On a browser that can show VR (the Meta Quest browser, or a desktop browser with a PC
+headset), the header has a "VR" button next to Play, and the game badge has "VR". One click
+starts game mode (when it is off) and the headset session. The view is always first person;
+the headset sets the eye height. "Exit VR" in the badge ends the session and keeps game mode
+on the screen. Leaving game mode ends the session.
+
+| Control (Quest layout) | Action |
+|---|---|
+| Left stick | walk where the head looks |
+| Left stick click or left grip | run |
+| Right stick left or right | turn 30 degrees (snap turn, for comfort) |
+| A | jump |
+| Right trigger | push the loose object the right controller points at |
+| B (hold), let go | talk to Theras: the speech goes to Ask Theras as a prompt |
+
+A light on the left wrist shows Theras: red = listening, amber = writing the speech down,
+pulsing green = building, dim = ready.
+
+| File | Contents |
+|---|---|
+| `src/lib/game/xr.ts` | VR state (`vrStore`), controller input (`vrInput`), support check, `enterVr()`, `exitVr()`. The XR library loads only when the browser can show VR. |
+| `src/viewport/components/game/XrGameRoot.tsx` | The XR root in the perspective viewport (always mounted on a VR browser, so a click can start VR at once). Sets the canvas size again after a session. |
+| `src/viewport/components/game/VrRig.tsx` | The XR origin at the player's feet, the controller mapping, the snap turn, the wrist light. |
+| `src/components/editor-shell/VrVoiceBridge.tsx` | Push to talk: records while B is held and sends the text to Ask Theras. |
+
+Test without a headset: open the editor with `?xr=emulate` in the address. A Meta Quest 3 is
+emulated in the page. There is no control panel (the emulator's panel brings a second, older
+three.js that fails here); a test script moves the headset and presses buttons through
+`window.__therasXr.device`, for example
+`__therasXr.device.controllers.left.updateAxes("thumbstick", 0, -1)` (walk forward) or
+`__therasXr.device.controllers.right.updateButtonValue("a-button", 1)` (jump).
+
 ## Start point
 
 The player starts at the "Player start" marker when the scene has one (a group with

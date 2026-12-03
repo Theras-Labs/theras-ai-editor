@@ -61,6 +61,7 @@ import { InstanceBrushPreview, SculptBrushOverlay } from "@/viewport/components/
 import { BrushEditOverlay, MeshEditOverlay } from "@/viewport/components/EditOverlays";
 import { EditorCameraRig } from "@/viewport/components/EditorCameraRig";
 import { GameWorld, type PlayerStart } from "@/viewport/components/game/GameWorld";
+import { getXrStore, vrStore } from "@/lib/game/xr";
 import type { NodeInfo } from "@/viewport/components/game/scene-colliders";
 import { gameControlsActive, gameStore, PLAYER_START_META } from "@/lib/game/game-store";
 import { getResource } from "@/lib/resources/catalog";
@@ -135,7 +136,7 @@ import {
   renderModeUsesPreviewMaterials,
   renderModeUsesShadows
 } from "@/viewport/viewports";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEventHandler } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEventHandler } from "react";
 import { useSnapshot } from "valtio";
 import { buildSlotStore } from "@/lib/build-slots/store";
 import { BuildTapController } from "@/viewport/components/BuildTapController";
@@ -149,6 +150,9 @@ import type {
 
 const CLICK_SELECTION_THRESHOLD_PX = 4;
 const VERTEX_HANDLE_HIT_THRESHOLD_PX = 14;
+
+// Loaded only on a VR browser.
+const XrGameRoot = lazy(() => import("@/viewport/components/game/XrGameRoot"));
 
 export function ViewportCanvas({
   activeBrushShape,
@@ -249,6 +253,9 @@ export function ViewportCanvas({
   const gameActive = gameSnap.active;
   // The game world stays mounted for the whole game (wrap, play, tools view).
   const gameHere = gameActive && viewportId === "perspective" && viewport.projection === "perspective";
+  // The XR root: only on a browser that can show VR, only in the perspective viewport.
+  const vrSupported = useSnapshot(vrStore).supported;
+  const xrStore = vrSupported && viewportId === "perspective" && viewport.projection === "perspective" ? getXrStore() : null;
   // The player has the keys and the camera (not in the wrap phase, not in the tools view).
   const gamePlaying = gameControlsActive(gameSnap);
   const editorInteractionEnabled = physicsPlayback === "stopped" && !gamePlaying;
@@ -1289,6 +1296,19 @@ export function ViewportCanvas({
           position: toTuple(viewport.camera.position)
         };
 
+  const gameWorld = gameHere ? (
+    // Rapier loads its WASM on first use: only the game world waits, the scene stays drawn.
+    <Suspense fallback={null}>
+      <GameWorld
+        hasTerrain={gameHasTerrain}
+        infoOf={(id) => gameNodeInfo.get(id)}
+        needsSky={!environmentActive}
+        playerStart={gamePlayerStart}
+        spawnHint={viewport.camera.target}
+      />
+    </Suspense>
+  ) : null;
+
   return (
     <div
       className="relative size-full overflow-hidden"
@@ -1349,18 +1369,15 @@ export function ViewportCanvas({
         ) : null}
         {renderModeUsesEditorLighting(renderMode) ? <hemisphereLight args={["#9ec5f8", "#0f1721", 0.7]} /> : null}
         {renderModeUsesEditorLighting(renderMode) && !environmentActive ? <DefaultViewportSun center={renderScene.boundsCenter} /> : null}
-        {gameHere ? (
-          // Rapier loads its WASM on first use: only the game world waits, the scene stays drawn.
+        {xrStore ? (
+          // VR browser: the XR root is always mounted in this viewport (a click must be able to
+          // start VR at once), and the game world goes inside it.
           <Suspense fallback={null}>
-            <GameWorld
-              hasTerrain={gameHasTerrain}
-              infoOf={(id) => gameNodeInfo.get(id)}
-              needsSky={!environmentActive}
-              playerStart={gamePlayerStart}
-              spawnHint={viewport.camera.target}
-            />
+            <XrGameRoot store={xrStore}>{gameWorld}</XrGameRoot>
           </Suspense>
-        ) : null}
+        ) : (
+          gameWorld
+        )}
         {gameHere && gamePlaying ? null : <EditorCameraRig
           controlsRef={cameraControlsRef}
           controlsEnabled={
