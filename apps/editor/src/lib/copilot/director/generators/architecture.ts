@@ -30,8 +30,11 @@ import {
   blockFootprint,
   blockOf,
   blockPlace,
+  blockTaken,
+  buildingRects,
   cityPlaces,
   defaultTowerHeight,
+  freeBlockNear,
   heightOptions,
   lotY,
   placeBeside,
@@ -225,13 +228,17 @@ function towerExtent(footprint: number): LocalExtent {
   return { hx: footprint / 2, back: footprint * 0.45, front: footprint * 0.45 + Math.min(3, footprint * 0.1) };
 }
 
-/** Everything the choices and the run share: the other sites, the near city, the skyline, the words. */
+/**
+ * Everything the choices and the run share: the other sites, the near city, the skyline, the words,
+ * and the built buildings with the ground they hold (taken): no new building is offered or built there.
+ */
 function sceneOf(ctx: Pick<DirectorContext, "sites" | "replace" | "anchor" | "prompt" | "brief">) {
   const others = (ctx.sites ?? []).filter((s) => s.id !== ctx.replace?.id);
   const city = cityNear(others, ctx.anchor);
   const skyline = skylineHeight(others, city?.facts.city);
   const tall = TALL_WORDS.test(`${ctx.prompt ?? ""} ${ctx.brief?.understanding ?? ""}`);
-  return { others, city, skyline, tall };
+  const buildings = others.filter((s) => s.generator === "architecture");
+  return { others, city, skyline, tall, buildings, taken: buildingRects(buildings) };
 }
 
 // ── Scene reading (world positions of city buildings) ────────
@@ -278,6 +285,8 @@ type Plan = {
   p: ArchParams;
   place: { at: { x: number; z: number }; facing: number; y?: number; site: string; block?: [number, number]; cityId?: string; label?: string };
   movedFrom?: string;
+  /** Title of the building on the block that was asked for; the place is the nearest free block (or beside the city). */
+  blockHeldBy?: string;
   ext: LocalExtent;
   built: ReturnType<typeof buildArchitecture>;
   yardRadius: number;
@@ -295,8 +304,8 @@ function extentOf(p: ArchParams, built: ReturnType<typeof buildArchitecture>): L
   return r > 0 ? { hx: r, back: r, front: r } : { hx: built.half[0], back: built.half[1], front: built.half[1] };
 }
 
-/** Candidate places in the near city for these params (the site question and its answer). */
-function placesFor(p: ArchParams, city: CitySiteFacts, anchor: { x: number; z: number }): Place[] {
+/** Candidate places in the near city for these params (the site question and its answer). taken = the ground of built buildings. */
+function placesFor(p: ArchParams, city: CitySiteFacts, anchor: { x: number; z: number }, taken: SiteRect[]): Place[] {
   const tower = p.style === "modern-tower";
   const ext = (maxFoot: number) => {
     if (tower) return towerExtent(Math.min(p.footprint, maxFoot));
@@ -304,7 +313,7 @@ function placesFor(p: ArchParams, city: CitySiteFacts, anchor: { x: number; z: n
     return { hx: f / 2, back: f / 2, front: f / 2 };
   };
   const radius = tower ? Math.hypot(p.footprint / 2, p.footprint * 0.5) : p.footprint * (p.surround === "none" ? 0.75 : 1.5);
-  return cityPlaces(city, ext, radius, anchor);
+  return cityPlaces(city, ext, radius, anchor, taken);
 }
 
 /** Resolves the final params (answers, scene defaults) and the place; builds the geometry once. */
@@ -348,12 +357,22 @@ function plan(params: Record<string, unknown>, answers: ChoiceAnswers, ctx: Dire
   const city = cityAll?.facts.city;
   let site = p.site;
   if (!site && !p.at) site = answers.site?.optionIds?.[0];
-  if (!site && !p.at && city) site = (p.style === "modern-tower" ? placesFor(p, city, ctx.anchor)[0]?.id : "beside") ?? "anchor";
+  if (!site && !p.at && city) site = (p.style === "modern-tower" ? placesFor(p, city, ctx.anchor, scene.taken)[0]?.id : "beside") ?? "anchor";
   const blockIJ = siteBlock(site);
-  const block = blockIJ && city ? blockOf(city, blockIJ[0], blockIJ[1]) : undefined;
+  let block = blockIJ && city ? blockOf(city, blockIJ[0], blockIJ[1]) : undefined;
   if (block && !(block.kind === "lot" && !/park/i.test(block.zone))) {
     // Never a park or a plaza: beside the city instead.
     site = "beside";
+  }
+  // Never a block with a built building: the nearest free block instead, or beside the city when
+  // no lot is free. This holds for an answer, a site param and the default. A stored place (the
+  // at of a replace) stays.
+  let blockHeldBy: string | undefined;
+  if (block && city && site?.startsWith("block:") && !p.at && blockTaken(block, scene.taken)) {
+    const held = block;
+    blockHeldBy = scene.buildings.find((s) => blockTaken(held, [s.facts.rect]))?.title || "another building";
+    block = freeBlockNear(city, held, scene.taken);
+    site = block ? `block:${block.i},${block.j}` : "beside";
   }
   const onBlock = block && site?.startsWith("block:") ? block : undefined;
   // A block that is not in the city (any more): the anchor instead.
@@ -389,7 +408,7 @@ function plan(params: Record<string, unknown>, answers: ChoiceAnswers, ctx: Dire
       if (!given.facing) facing = placed.facing;
     }
     y ??= lotY(city);
-    label = placesFor(p, city, ctx.anchor).find((c) => c.id === site)?.label;
+    label = placesFor(p, city, ctx.anchor, scene.taken).find((c) => c.id === site)?.label;
   } else if (site === "beside" && city) {
     if (!at) {
       const placed = placeBeside(city, Math.max(ext.hx, ext.front, ext.back), ctx.anchor);
@@ -404,6 +423,12 @@ function plan(params: Record<string, unknown>, answers: ChoiceAnswers, ctx: Dire
     at = moved.at;
     movedFrom = moved.movedFrom;
     site ??= "anchor";
+  }
+  if (p.at && !ctx.replace) {
+    // A point from the params of a new build: never inside a built building. A replace keeps its place.
+    const moved = avoidSites(at, ext, facing, scene.buildings);
+    at = moved.at;
+    movedFrom ??= moved.movedFrom;
   }
   if (!site) site = "anchor";
   y ??= groundY(at.x, at.z, built.radius);
@@ -423,6 +448,7 @@ function plan(params: Record<string, unknown>, answers: ChoiceAnswers, ctx: Dire
       ...(label ? { label } : {})
     },
     movedFrom,
+    ...(blockHeldBy ? { blockHeldBy } : {}),
     ext,
     built,
     yardRadius,
@@ -512,7 +538,8 @@ export const architectureGenerator: Generator = {
     // 1. Where (only in a city, only when no place is given).
     const city = scene.city?.facts.city;
     if (city && (!given.place || placeAsked)) {
-      const places = placesFor(p, city, ctx.anchor);
+      // Only free blocks: a block with a built building is not offered (the next free one is).
+      const places = placesFor(p, city, ctx.anchor, scene.taken);
       const others = scene.others.filter((s) => s.id !== scene.city!.id).map((s) => ({ rect: s.facts.rect }));
       const options: ChoiceOption[] = places.map((pl) => {
         let hint: string | undefined;
@@ -521,11 +548,15 @@ export const architectureGenerator: Generator = {
           const foot = Math.min(p.footprint, pl.maxFootprint ?? p.footprint);
           const ext = tower ? towerExtent(foot) : { hx: foot / 2, back: foot / 2, front: foot / 2 };
           const removed = cityBuildingsIn(ctx.editor, scene.city!.id, worldRect(pl.at, ext, pl.facing, ROOM_MARGIN)).length;
-          hint = removed > 0 ? `${removed} city building${removed === 1 ? " makes" : "s make"} room` : `block ${pl.block.i},${pl.block.j}`;
+          // The hint names the block, so two requests in a row show two different places.
+          hint = `block ${pl.block.i},${pl.block.j}${removed > 0 ? `: ${removed} city building${removed === 1 ? " makes" : "s make"} room` : ""}`;
           image = minimapImage({ cities: [city], context: others, rects: [{ rect: pl.block.rect }] });
         } else {
+          // The dot is where the run puts it: moved off a building that stands beside the city.
+          const ext = tower ? towerExtent(p.footprint) : { hx: p.footprint / 2, back: p.footprint / 2, front: p.footprint / 2 };
+          const dot = avoidSites(pl.at, ext, pl.facing, scene.others).at;
           hint = "on open ground, in line with the avenue";
-          image = minimapImage({ cities: [city], context: others, dots: [{ x: pl.at.x, z: pl.at.z, r: Math.max(4, p.footprint * 0.6) }] });
+          image = minimapImage({ cities: [city], context: others, dots: [{ x: dot.x, z: dot.z, r: Math.max(4, p.footprint * 0.6) }] });
         }
         return { id: pl.id, label: pl.label, ...(hint ? { hint } : {}), image };
       });
@@ -716,6 +747,7 @@ export const architectureGenerator: Generator = {
         parts.push(`the city buildings that were removed from block ${oldBlock[0]},${oldBlock[1]} do not come back`);
     }
     if (makeRoom.length) parts.push(`${makeRoom.length} city building${makeRoom.length === 1 ? "" : "s"} made room`);
+    if (plan_.blockHeldBy) parts.push(`the block that was asked for already has ${plan_.blockHeldBy}, so it stands ${place.block ? "on the nearest free block" : "beside the city"}`);
     if (plan_.movedFrom) parts.push(`it stands beside ${plan_.movedFrom}, not on top of it`);
     const summary = parts.length > 1 ? `${parts[0]}; ${parts.slice(1).join("; ")}.` : `${parts[0]}.`;
     return { nodeIds: [folderId, buildingNode.id, ...(yardNode ? [yardNode.id] : [])], summary, next: nextSteps(p) };

@@ -156,6 +156,25 @@ export function frontStreet(city: CitySiteFacts, block: Block): Street | undefin
 
 const isLot = (b: Block) => b.kind === "lot" && !/park/i.test(b.zone);
 const isCore = (b: Block) => /downtown|commercial|core|tower|office/i.test(b.zone);
+const isDowntown = (b: Block) => /downtown|core/i.test(b.zone);
+const blockMid = (b: Block) => ({ x: (b.rect.x0 + b.rect.x1) / 2, z: (b.rect.z0 + b.rect.z1) / 2 });
+
+/** Ground that built buildings hold (the site records of the architecture generator). No new building stands there. */
+export function buildingRects(sites: BuiltSite[]): SiteRect[] {
+  return sites.filter((s) => s.generator === "architecture").map((s) => s.facts.rect);
+}
+
+/** True when a taken rectangle (the ground of a built building) touches the block. */
+export function blockTaken(block: Block, taken: SiteRect[]): boolean {
+  return taken.some((r) => overlap(r, block.rect));
+}
+
+/** The free lot nearest a block that has a building, the same kind of zone first. Undefined when no lot is free. */
+export function freeBlockNear(city: CitySiteFacts, from: Block, taken: SiteRect[]): Block | undefined {
+  const f = blockMid(from);
+  const score = (b: Block) => (isCore(b) === isCore(from) ? 0 : 1e6) + Math.hypot(blockMid(b).x - f.x, blockMid(b).z - f.z);
+  return city.blocks.filter((b) => isLot(b) && !blockTaken(b, taken)).sort((a, b) => score(a) - score(b))[0];
+}
 
 /** Largest podium width that fits a block: 70 % of the shorter side. */
 export function blockFootprint(block: Block): number {
@@ -197,21 +216,30 @@ export function placeBeside(city: CitySiteFacts, radius: number, anchor: { x: nu
   return south ? { at: { x, z: g.z1 + gap }, facing: 180 } : { at: { x, z: g.z0 - gap }, facing: 0 };
 }
 
-/** The best block for a tower: a downtown or commercial lot on the avenue, nearest the city center. */
-function centralBlock(city: CitySiteFacts): Block | undefined {
+/**
+ * The best free block for a tower: a downtown or commercial lot on the avenue, nearest the city
+ * center. A block with a built building (taken) is never the answer: the next free block near the
+ * center is. In a city with a core (downtown or commercial lots) only core blocks count, downtown
+ * before commercial, so the result is undefined when each core block has a building.
+ */
+function centralBlock(city: CitySiteFacts, taken: SiteRect[] = []): Block | undefined {
   const c = { x: (city.streetsRect.x0 + city.streetsRect.x1) / 2, z: (city.streetsRect.z0 + city.streetsRect.z1) / 2 };
   const dist = (b: Block) => Math.hypot((b.rect.x0 + b.rect.x1) / 2 - c.x, (b.rect.z0 + b.rect.z1) / 2 - c.z);
-  const lots = city.blocks.filter(isLot);
+  const all = city.blocks.filter(isLot);
+  const lots = all.filter((b) => !blockTaken(b, taken));
   const av = avenues(city);
   const onAvenue = (b: Block) => av.some((s) => touches(b, s));
-  const pools = [lots.filter((b) => isCore(b) && onAvenue(b)), lots.filter((b) => !/industr/i.test(b.zone) && onAvenue(b)), lots.filter(isCore), lots];
+  const core = lots.filter(isCore);
+  const pools = all.some(isCore)
+    ? [core.filter((b) => isDowntown(b) && onAvenue(b)), core.filter(isDowntown), core.filter(onAvenue), core]
+    : [lots.filter((b) => !/industr/i.test(b.zone) && onAvenue(b)), lots];
   for (const pool of pools) if (pool.length) return [...pool].sort((a, b) => dist(a) - dist(b))[0];
   return undefined;
 }
 
-/** A corner block of the grid (not the central one), downtown first, then nearest the anchor. */
-function cornerBlock(city: CitySiteFacts, not: Block | undefined, anchor: { x: number; z: number }): Block | undefined {
-  const lots = city.blocks.filter((b) => isLot(b) && b !== not);
+/** A free corner block of the grid (not the central one), downtown first, then nearest the anchor. */
+function cornerBlock(city: CitySiteFacts, not: Block | undefined, anchor: { x: number; z: number }, taken: SiteRect[] = []): Block | undefined {
+  const lots = city.blocks.filter((b) => isLot(b) && b !== not && !blockTaken(b, taken));
   if (!lots.length) return undefined;
   const is = city.blocks.map((b) => b.i);
   const js = city.blocks.map((b) => b.j);
@@ -247,17 +275,18 @@ export function blockPlace(city: CitySiteFacts, block: Block, ext: LocalExtent, 
 
 /**
  * Places to offer in a city: (1) the central block on the avenue, (2) a corner block at the edge,
- * (3) beside the city. Never a park or a plaza, never a street.
+ * (3) beside the city. Never a park or a plaza, never a street, never a block with a built
+ * building (taken: see buildingRects). A block option with no free block is left out.
  * ext(maxFootprint) gives the building extent for a block that allows that footprint.
  */
-export function cityPlaces(city: CitySiteFacts, ext: (maxFootprint: number) => LocalExtent, radius: number, anchor: { x: number; z: number }): Place[] {
+export function cityPlaces(city: CitySiteFacts, ext: (maxFootprint: number) => LocalExtent, radius: number, anchor: { x: number; z: number }, taken: SiteRect[] = []): Place[] {
   const out: Place[] = [];
-  const central = centralBlock(city);
+  const central = centralBlock(city, taken);
   if (central) {
     const onAvenue = avenues(city).some((s) => touches(central, s));
     out.push(blockPlace(city, central, ext(blockFootprint(central)), `${zoneWord(central)}${onAvenue ? ", on the avenue" : ", near the center"}`));
   }
-  const corner = cornerBlock(city, central, anchor);
+  const corner = cornerBlock(city, central, anchor, taken);
   if (corner) out.push(blockPlace(city, corner, ext(blockFootprint(corner)), `${zoneWord(corner)} corner, at the edge`));
   out.push({ id: "beside", label: "Beside the city", ...placeBeside(city, radius, anchor) });
   return out;

@@ -572,10 +572,56 @@ Found during this work (not changed):
 
 - **A city under an island sky is hidden by fog.** The fog of the `lh:sky:*` skies ends at about 100 to 130 m (`apps/editor/src/vendor/little-habitats/atmosphere/state.ts`). A city is 110 to 300 m wide, so from a camera that shows all of it, the view is only haze. In an empty scene the director adds such a sky by itself (`compose {"environment":"lh:sky:anime_morning"}`), so "build a city" in an empty scene gives a city that the far view does not show. The desert place has its own haze for this reason (`apps/editor/src/lib/resources/environments/desert-world/materials.ts`). The city pictures were made with no sky.
 - **A change of sky can leave old fog.** After a change from an `lh:sky:*` sky to the photo sky (`polyhaven:hdri:*`), the city was one flat orange color until the page was loaded again.
-- **A second tower is offered the block of the first.** The site choice "Downtown, on the avenue" was block 2,2 for tower 1, tower 2 and tower 3. With the suggested choice, the three towers stood in one another.
+- **A second tower is offered the block of the first.** The site choice "Downtown, on the avenue" was block 2,2 for tower 1, tower 2 and tower 3. With the suggested choice, the three towers stood in one another. Changed later on 2026-11-11: see "A free block for each new tower" below.
 - **"create 3 skyscrapers downtown" gave kit buildings.** The director chose `compose` with `model:city-commercial` skyscraper pieces for that prompt. "build a tall landmark skyscraper tower" gave the `architecture` generator.
 - **A puddle cannot become a pond, and a pond cannot be added next to it.** Answers: `"node:resource:puddle:1" is in the scene, but no generator built it, so the compose generator cannot change it` and `Not built: Clear lake: the scene already has water`. Both answers are true to the scene; nothing was claimed.
 - The tower beside the city stands outside the city ground, on nothing, when the scene has no other ground.
+
+### A free block for each new tower, measured 2026-11-11 in the editor at `http://localhost:8080`, model `gpt-5.6-luna`
+
+All paths are in `apps/editor`. Pictures: `docs/plans/screens/` (files `v8-0` and `v8-1`).
+
+Defect: three prompts in a row asked for a landmark tower in a 5 x 5 block city. Each time the suggested option of "Where should it stand?" was "Downtown, on the avenue" with block 2,2. The three towers stood in one another (centers 5,0 then 3,0 then 4,0).
+
+Cause: `centralBlock` in `src/lib/generators/architecture/siting.ts` gave the lot nearest the city center and did not read the site records. `plan` in `src/lib/copilot/director/generators/architecture.ts` built on the block of the answer with no check.
+
+Change:
+- **Taken ground.** `buildingRects` (`src/lib/generators/architecture/siting.ts`) gives `facts.rect` of each site record of the architecture generator. A block that such a rectangle touches is taken (`blockTaken`). The site of a replace does not count against itself.
+- **Central option.** `cityPlaces` offers only free blocks. In a city with a core the order is: downtown lots before commercial lots, on the avenue before off the avenue, then nearest the city center. The label follows the block ("Downtown, on the avenue", then "Commercial, on the avenue"). When no core block is free, the option is left out.
+- **Corner option.** Only a free corner block, then a free edge block. When none is free, the option is left out. With one option left ("Beside the city") no site question is asked.
+- **Hint.** The hint of a block option names the block: "block 1,2: 4 city buildings make room".
+- **Run.** `plan` checks the block again for an answer, for a `site` param and for the default with no question. A taken block gives way to the nearest free lot (`freeBlockNear`), or to "beside the city" when no lot is free. The summary says so. A replace keeps its place.
+- **A point in the params.** A new build with `at` inside a built building is moved 3 m clear of it (`avoidSites`), and the summary says so.
+- **Beside the city.** The dot on the map of this option is drawn where the run puts the building (moved off a building that stands there).
+- The director's `site: "downtown"` is not a block id, so the question is asked as before. The suggested option is now the next free downtown block.
+
+One scene in the browser: template "Blank plain", then the four prompts in this order. Each tower prompt was "build a tall landmark skyscraper tower in the downtown. Do not add a sky or any environment." and the suggested choice was taken each time ("Use suggested").
+
+| Prompt | Suggested option of "Where should it stand?" | Result (from the site record in the page) | Brief | Total |
+|---|---|---|---|---|
+| "build a downtown city with parks and tree-lined streets. Do not add a sky or any environment." Size chosen: Metropolis | - | 5 x 5 blocks, 181 buildings, 522 scene nodes | 4.2 s | 17.7 s |
+| Tower 1 | "Downtown, on the avenue", hint "block 2,2: 2 city buildings make room" | glass tower, 70 m, block 2,2, center 1.68,0 | 4.3 s | 6.6 s |
+| Tower 2 | "Downtown, on the avenue", hint "block 1,2: 4 city buildings make room" | glass tower, 110 m, block 1,2, center -42.07,0 | 4.7 s | 7.0 s |
+| Tower 3 | "Downtown, on the avenue", hint "block 2,1: 4 city buildings make room" | glass tower, 175 m, block 2,1, center 4.54,-55 | 3.7 s | 6.0 s |
+
+The three site rectangles do not overlap. The corner option was block 0,0 in the three popups.
+
+![Three towers on three downtown blocks](screens/v8-0-three-towers-three-blocks.jpg)
+
+![The same city from above: towers on blocks 2,2, 1,2 and 2,1](screens/v8-1-three-towers-from-above.jpg)
+
+The pictures are captures of the 3D view. The "Blank plain" template has a summer sky ("Environment: Summer noon"), and its fog hides the city from far away. For the pictures this node was hidden in the scene tree, so the city is lit only a little.
+
+Unit tests: `tests/tower-free-site.test.ts` (9 tests) builds a real 5 x 5 city with the city generator. It covers: three requests with the suggested choice, three runs with no answer, a `site` param and an old answer that name a taken block, a point inside a built tower, the options when the downtown blocks and then all core blocks are taken, a town where each lot is taken, and a replace that keeps its place. All tests: 552 pass in `apps/editor/tests` (26 files). `bunx tsc --noEmit`: 0 errors. `bun run build`: pass.
+
+Open and not verified:
+- In the browser only the suggested choice was tested, in one scene and one window size (1440 x 900, with the chat layout that was saved on that origin). The options were read as text. The map pictures of the popup were not looked at.
+- Not tested in the browser, only in unit tests: the corner option two times, "Beside the city" two times, a `site` param or an `at` point from the director that names a taken place, a city where no core block is free, and a replace.
+- Only the site records of the architecture generator hold a block. A river, a modeled object, or a library object that a user put on a lot does not.
+- A castle, a pagoda, a shrine and a keep use the same check. They were not tested on a block.
+- A scene that was saved with towers in one another is not repaired. A replace of such a tower keeps its place.
+- When the four downtown blocks of a 5 x 5 city have towers, the first option is a commercial block and the label says "Commercial". A request "in the downtown" then gets this block as the suggestion.
+- The saved scene of `http://localhost:8080` was put back after the test (the city with the three towers of the README pictures). The test left one chat in the chat list of the project "Blank plain" on that origin.
 
 ## 10. Constraints for the executor
 
